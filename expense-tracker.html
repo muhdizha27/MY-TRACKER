@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Expense tracker (RM)</title>
+<meta name="claude:search" content="A personal expense tracker in Malaysian Ringgit. Add spending with amount, category, date and note, then see the monthly total and a breakdown by category. Also a simple budget or money log.">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14302b;--mute:#5b706b;--line:#d3dfdb;--accent:#0f7562;--on:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1c19;--card:#172824;--ink:#e6f1ee;--mute:#99b0aa;--line:#2b433d;--accent:#4cc7ab;--on:#06221c}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1c19;--card:#172824;--ink:#e6f1ee;--mute:#99b0aa;--line:#2b433d;--accent:#4cc7ab;--on:#06221c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px 16px}
+h1{font-size:1rem;margin:0;color:var(--mute)}
+h2{font-size:1.05rem;margin:24px 0 8px}
+#total{font-size:2.6rem;font-weight:800;font-variant-numeric:tabular-nums}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0;width:100%}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wide{grid-column:1/-1}
+#add{background:var(--accent);color:var(--on);border:0;font-weight:800}
+button:disabled{opacity:.5}
+.bar{height:8px;border-radius:4px;background:var(--accent);margin:2px 0 10px}
+.row{display:flex;justify-content:space-between;gap:12px}
+li{list-style:none;padding:10px 0;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
+ul{padding:0;margin:0}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+small{color:var(--mute);display:block}
+li button{width:auto;padding:4px 10px;font-size:.85rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Spent this month</h1>
+<div id="total">RM 0.00</div>
+<input id="month" type="month" aria-label="Month to show">
+<h2>Add expense</h2>
+<form id="f">
+<input id="amt" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="Amount (RM)" aria-label="Amount in RM" required>
+<select id="cat" aria-label="Category"><option>Food</option><option>Petrol &amp; toll</option><option>Bills</option><option>Groceries</option><option>Family</option><option>Shopping</option><option>Health</option><option>Other</option></select>
+<input id="date" type="date" aria-label="Date" required>
+<input id="note" maxlength="80" placeholder="Note (optional)" aria-label="Note">
+<button id="add" class="wide" disabled>Add expense</button>
+</form>
+<small id="status">Loading your expenses…</small>
+<h2>By category</h2>
+<div id="cats"></div>
+<h2>Expenses</h2>
+<ul id="list"></ul>
+</main>
+<script>
+const $=id=>document.getElementById(id), KEY='expenses';
+let items=[], col=null, db=null;
+const d=new Date(), today=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+$('date').value=today; $('month').value=today.slice(0,7);
+const rm=n=>'RM '+n.toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2});
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+
+function render(){
+  const shown=items.filter(x=>x.date.startsWith($('month').value)).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
+  const total=shown.reduce((s,x)=>s+x.cents,0);
+  $('total').textContent=rm(total/100);
+  const sums={};shown.forEach(x=>sums[x.cat]=(sums[x.cat]||0)+x.cents);
+  $('cats').replaceChildren(...Object.entries(sums).sort((a,b)=>b[1]-a[1]).flatMap(([c,v])=>{
+    const r=el('div',null,'row'),b=el('div',null,'bar');
+    r.append(el('span',c),el('span',rm(v/100)));b.style.width=(v/total*100)+'%';return [r,b]}));
+  $('list').replaceChildren(...shown.map(x=>{
+    const li=el('li'),info=el('div',x.note||x.cat),del=el('button','Delete');
+    info.append(el('small',x.cat+', '+x.date));
+    del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Confirm delete';return}remove(x.id)};
+    li.append(info,el('span',rm(x.cents/100)),del);return li}));
+  if(!shown.length)$('list').append(el('small','No expenses for this month yet. Add your first one above.'));
+}
+const saveLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(items))}catch(e){$('status').textContent='This browser can’t save. Entries will be lost when you close the page.'}};
+
+async function remove(id){
+  try{ if(col) await db.doc(col+'/'+id).delete(); else {items=items.filter(x=>x.id!==id);saveLocal()} render() }
+  catch(e){$('status').textContent='Couldn’t delete. Please try again.'}
+}
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  const id=Date.now()+'-'+Math.floor(Math.random()*1e6);
+  const x={cents:Math.round($('amt').value*100),cat:$('cat').value,date:$('date').value,note:$('note').value.trim()};
+  $('add').disabled=true;
+  try{
+    if(col) await db.doc(col+'/'+id).set(x); else {items.push({id,...x});saveLocal()}
+    $('amt').value=$('note').value='';$('month').value=x.date.slice(0,7);render();
+  }catch(err){$('status').textContent='Couldn’t save. Please try again.'}
+  $('add').disabled=false;
+};
+$('month').onchange=render;
+
+(async()=>{
+  try{
+    if(window.claude){
+      db=await claude.use('db');const user=await claude.use('user');
+      if(db&&user){
+        col='data/users/'+await user.id();
+        db.collection(col).onSnapshot(s=>{
+          items=s.docs.map(n=>({id:n.id,...n.data()}));
+          $('add').disabled=false;$('status').textContent='Saved privately to your account.';render();
+        },()=>{$('status').textContent='Couldn’t load your expenses. Please reopen the page.'});
+        return;
+      }
+    }
+  }catch(e){col=null}
+  try{items=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+  $('add').disabled=false;$('status').textContent='Saved on this device only.';render();
+})();
+</script>
+</body>
+</html>

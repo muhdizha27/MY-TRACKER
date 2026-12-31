@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Debt tracker (RM)</title>
+<meta name="claude:search" content="A personal debt tracker in Malaysian Ringgit. Record money you owe or money owed to you, add payments, and see each remaining balance, due date and overall total. Also a loan or IOU log.">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14302b;--mute:#5b706b;--line:#d3dfdb;--accent:#0f7562;--on:#fff;--late:#b3372f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1c19;--card:#172824;--ink:#e6f1ee;--mute:#99b0aa;--line:#2b433d;--accent:#4cc7ab;--on:#06221c;--late:#ff8f85}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1c19;--card:#172824;--ink:#e6f1ee;--mute:#99b0aa;--line:#2b433d;--accent:#4cc7ab;--on:#06221c;--late:#ff8f85}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px 16px}
+h1,h2{font-size:1.05rem;margin:20px 0 8px}
+.total{font-size:2.2rem;font-weight:800;font-variant-numeric:tabular-nums}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0;width:100%}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wide{grid-column:1/-1}
+.main{background:var(--accent);color:var(--on);border:0;font-weight:800}
+button:disabled{opacity:.5}
+article{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;overflow-wrap:anywhere}
+.row{display:flex;justify-content:space-between;gap:8px;margin-top:8px}
+.row>*{flex:1}
+.track{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.fill{height:100%;background:var(--accent)}
+small{color:var(--mute);display:block}
+.late{color:var(--late);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>You owe</h1>
+<div class="total" id="owe">RM 0.00</div>
+<small>Owed to you: <span id="owed">RM 0.00</span></small>
+<h2>Add debt</h2>
+<form id="f">
+<select id="type" class="wide" aria-label="Debt type"><option value="owe">I owe someone</option><option value="owed">Someone owes me</option></select>
+<input id="name" class="wide" maxlength="60" placeholder="Person or bank" aria-label="Person or bank" required>
+<input id="amt" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="Total (RM)" aria-label="Total amount in RM" required>
+<input id="due" type="date" aria-label="Due date (optional)">
+<button id="add" class="main wide" disabled>Add debt</button>
+</form>
+<small id="status">Loading your debts…</small>
+<h2>Debts</h2>
+<div id="list"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id), KEY='debts';
+let items=[], col=null, db=null;
+const d=new Date(), today=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const rm=c=>'RM '+(c/100).toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2});
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const left=x=>Math.max(0,x.cents-x.paid);
+const say=t=>$('status').textContent=t;
+
+function render(){
+  for(const t of ['owe','owed']) $(t).textContent=rm(items.filter(x=>x.type===t).reduce((s,x)=>s+left(x),0));
+  const sorted=[...items].sort((a,b)=>!left(a)-!left(b)||(a.due||'9999').localeCompare(b.due||'9999'));
+  $('list').replaceChildren(...sorted.map(x=>{
+    const a=el('article'),late=left(x)&&x.due&&x.due<today;
+    a.append(el('strong',x.name),el('small',(x.type==='owe'?'You owe':'Owes you')+(x.due?', due '+x.due:'')));
+    if(late)a.append(el('small','Overdue','late'));
+    a.append(el('div',left(x)?rm(left(x))+' left of '+rm(x.cents):'Fully paid '+rm(x.cents)));
+    const tr=el('div',null,'track'),fl=el('div',null,'fill');fl.style.width=Math.min(100,x.paid/x.cents*100)+'%';tr.append(fl);a.append(tr);
+    const row=el('div',null,'row');
+    if(left(x)){
+      const inp=el('input');inp.type='number';inp.step='0.01';inp.min='0.01';inp.placeholder='Payment (RM)';inp.setAttribute('aria-label','Payment for '+x.name);
+      const pay=el('button','Record payment','main');
+      pay.onclick=()=>{const c=Math.round(inp.value*100);if(!(c>0))return inp.focus();pay.disabled=true;save({...x,paid:x.paid+c})};
+      row.append(inp,pay);
+    }
+    const del=el('button','Delete');
+    del.onclick=()=>{if(del.textContent==='Delete'){del.textContent='Confirm delete';return}remove(x.id)};
+    const r2=el('div',null,'row');r2.append(del);
+    a.append(row,r2);return a}));
+  if(!items.length)$('list').append(el('small','No debts yet. Add one above.'));
+}
+const saveLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(items))}catch(e){say('This browser can’t save. Entries will be lost when you close the page.')}};
+async function save(x){
+  try{
+    const {id,...data}=x;
+    if(col) await db.doc(col+'/'+id).set(data);
+    else {items=[...items.filter(i=>i.id!==id),x];saveLocal()}
+    render();return true;
+  }catch(e){say('Couldn’t save. Please try again.');render();return false}
+}
+async function remove(id){
+  try{ if(col) await db.doc(col+'/'+id).delete(); else {items=items.filter(x=>x.id!==id);saveLocal()} render() }
+  catch(e){say('Couldn’t delete. Please try again.')}
+}
+$('f').onsubmit=async e=>{
+  e.preventDefault();$('add').disabled=true;
+  const ok=await save({id:'d'+Date.now()+'-'+Math.floor(Math.random()*1e6),type:$('type').value,name:$('name').value.trim(),cents:Math.round($('amt').value*100),paid:0,due:$('due').value});
+  if(ok)$('name').value=$('amt').value=$('due').value='';
+  $('add').disabled=false;
+};
+(async()=>{
+  try{
+    if(window.claude){
+      db=await claude.use('db');const user=await claude.use('user');
+      if(db&&user){
+        col='data/users/'+await user.id()+'/lists/debts';
+        db.collection(col).onSnapshot(s=>{
+          items=s.docs.map(n=>({id:n.id,...n.data()}));
+          $('add').disabled=false;say('Saved privately to your account.');render();
+        },()=>say('Couldn’t load your debts. Please reopen the page.'));
+        return;
+      }
+    }
+  }catch(e){col=null}
+  try{items=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+  $('add').disabled=false;say('Saved on this device only.');render();
+})();
+</script>
+</body>
+</html>
